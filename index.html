@@ -678,6 +678,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
 <script src="holes.js"></script>
 <script src="courses.js"></script>
 <script src="climate.js"></script>
+<script src="studio.js"></script>
 <script src="shapes.js"></script>
 <style>
   #map{height:42vh;min-height:260px;max-height:420px;border-radius:10px;border:1px solid var(--line);margin-bottom:12px;background:#dfe6d8}
@@ -725,7 +726,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
   .panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
   /* bag chart */
   .bag{list-style:none;margin:0;padding:0}
-  .bag li{display:grid;grid-template-columns:56px 1fr 74px;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
+  .bag li{display:grid;grid-template-columns:78px 1fr 74px;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
   .bag li:last-child{border-bottom:0}
   .bag .club{font-weight:600}
   .bar{height:14px;background:linear-gradient(90deg,var(--green),#3E8062);border-radius:3px;position:relative;transition:width .35s ease}
@@ -757,7 +758,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
   .coach p{margin:0 0 8px;font-size:15px}
   .coach p:last-child{margin:0}
   .warn{color:var(--flag);font-size:14px}
-  @media (max-width:480px){.result{grid-template-columns:1fr} .bag li{grid-template-columns:48px 1fr 66px}}
+  @media (max-width:480px){.result{grid-template-columns:1fr} .bag li{grid-template-columns:72px 1fr 66px}}
   @media (prefers-reduced-motion:reduce){.bar{transition:none}}
   /* ---- app mode: bottom tab bar on phones ---- */
   header{padding-top:calc(22px + env(safe-area-inset-top))}
@@ -787,6 +788,8 @@ svg.leaflet-image-layer.leaflet-interactive path {
   .wxh{display:flex;gap:3px;align-items:flex-end;height:46px;margin:6px 0 2px}
   .wxh i{flex:1;background:#CFE3F5;border-radius:2px 2px 0 0;min-height:2px;position:relative}
   .wxh i.in{background:#22503C}
+  .bag li.unowned{opacity:.5}
+  .bag input.own{width:16px;height:16px;margin:0 6px 0 0;vertical-align:-2px;accent-color:var(--green)}
   .suntimes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
   .suntimes .stat .num{font-size:30px}
   .suntimes .stat.first{border-color:var(--green);background:#EEF5EC}
@@ -857,8 +860,13 @@ svg.leaflet-image-layer.leaflet-interactive path {
           <option value="total">Total (carry + roll on fairway)</option>
         </select>
       </div>
+      <div class="field">
+        <label for="hand">I play</label>
+        <select id="hand"><option value="L">Left-handed</option><option value="R">Right-handed</option></select>
+      </div>
     </div>
     <ul class="bag" id="bagList"></ul>
+    <p class="note">Tick the clubs that are in your bag — only those are recommended. The others stay listed with estimated distances for when you add them.</p>
     <p class="note">The 7-iron is the anchor because it sits in the middle of the bag and is the club most beginners hit most often. Rough numbers are fine — your own dispersion is bigger than the estimate error. When you know a real distance for another club, type it over the estimate and it is kept.</p>
   </div>
 </section>
@@ -963,6 +971,9 @@ svg.leaflet-image-layer.leaflet-interactive path {
           <option value="gbunker">Greenside bunker</option>
           <option value="wet">Wet / soft ground</option>
           <option value="hardpan">Hardpan / bare</option>
+          <option value="fringe">Fringe / chip</option>
+          <option value="trees">Under trees</option>
+          <option value="green">Putting green</option>
         </select>
       </div>
     </div>
@@ -1003,6 +1014,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
     </div>
     <button class="primary" id="plan">Plan the shot</button>
     <div id="planOut"></div>
+    <div id="studio"></div>
   </div>
 </section>
 
@@ -1113,7 +1125,13 @@ const CLUBS = [
   {k:"Dr", name:"Driver", r:1.60, roll:0.12},
   {k:"3W", name:"3-wood", r:1.46, roll:0.10},
   {k:"5W", name:"5-wood", r:1.35, roll:0.09},
+  {k:"7W", name:"7-wood", r:1.28, roll:0.08},
+  {k:"3H", name:"3-hybrid", r:1.32, roll:0.08},
   {k:"4H", name:"4-hybrid", r:1.27, roll:0.08},
+  {k:"5H", name:"5-hybrid", r:1.19, roll:0.07},
+  {k:"2i", name:"2-iron", r:1.38, roll:0.09},
+  {k:"3i", name:"3-iron", r:1.31, roll:0.08},
+  {k:"4i", name:"4-iron", r:1.23, roll:0.07},
   {k:"5i", name:"5-iron", r:1.15, roll:0.06},
   {k:"6i", name:"6-iron", r:1.07, roll:0.05},
   {k:"7i", name:"7-iron", r:1.00, roll:0.04},
@@ -1124,10 +1142,13 @@ const CLUBS = [
   {k:"SW", name:"Sand wedge", r:0.58, roll:0.01},
   {k:"LW", name:"Lob wedge", r:0.47, roll:0.00},
 ];
+// clubs ticked "in my bag" by default; the rest stay listed for the day you buy them
+const DEFAULT_OWNED = ["Dr","3W","5W","4H","5i","6i","7i","8i","9i","PW","GW","SW","LW"];
+const WEDGES = ["PW","GW","SW","LW"];
 const LEVEL_SPREAD = {new:0.20, mid:0.12, steady:0.07};
 
 const state = { seven:120, level:"new", mode:"carry", overrides:{}, log:[],
-  course:"api:0121233434539341", hole:1, flags:{}, shots:[], osmHoles:{}, api:{}, view:"hybrid", round:{course:null, date:null} };
+  hand:"L", owned:null, course:"api:0121233434539341", hole:1, flags:{}, shots:[], osmHoles:{}, api:{}, view:"hybrid", round:{course:null, date:null} };
 
 /* ---------- storage (persists in artifact storage when available) ---------- */
 async function load(){
@@ -1147,6 +1168,11 @@ function carryOf(club){
   if(state.overrides[club.k]) return state.overrides[club.k];
   return Math.round(state.seven * club.r);
 }
+const isOwned = k => (state.owned||DEFAULT_OWNED).includes(k);
+const ownedClubs = () => CLUBS.filter(c=>isOwned(c.k)).sort((a,b)=>carryOf(b)-carryOf(a)); // longest first
+const lefty = () => state.hand!=="R";
+// direction words follow handedness: "lead" side is the target side
+const sideWords = () => lefty()? {lead:"right", trail:"left", draw:"right", fade:"left"} : {lead:"left", trail:"right", draw:"left", fade:"right"};
 function renderBag(){
   const list = document.getElementById("bagList");
   const spread = LEVEL_SPREAD[state.level];
@@ -1159,12 +1185,16 @@ function renderBag(){
     const lo = Math.round(shown*(1-spread)), hi = Math.round(shown*(1+spread));
     const li = document.createElement("li");
     if(c.k==="7i") li.className="anchor";
-    li.innerHTML = `<span class="club">${c.k}</span>
+    if(!isOwned(c.k)) li.classList.add("unowned");
+    li.innerHTML = `<span class="club"><input type="checkbox" class="own" data-own="${c.k}" ${isOwned(c.k)?"checked":""} ${c.k==="7i"?"disabled":""} aria-label="${c.name} is in my bag">${c.k}</span>
       <div><div class="bar" style="width:${Math.max(6,(shown/maxD)*100)}%"></div></div>
       <div class="num"><input type="number" value="${shown}" data-k="${c.k}" data-total="${state.mode==='total'}" style="font-family:Georgia,serif;font-size:20px;padding:2px 4px;text-align:right;border-color:transparent;background:transparent" aria-label="${c.name} distance"><small>${lo}–${hi} m</small></div>`;
     list.appendChild(li);
   });
-  list.querySelectorAll("input").forEach(inp=>{
+  list.querySelectorAll("input.own").forEach(cb=>cb.addEventListener("change",()=>{
+    const set=new Set(state.owned||DEFAULT_OWNED); cb.checked?set.add(cb.dataset.own):set.delete(cb.dataset.own);
+    state.owned=CLUBS.map(c=>c.k).filter(k=>set.has(k)); save(); renderBag(); }));
+  list.querySelectorAll("input[type=number]").forEach(inp=>{
     inp.addEventListener("change",e=>{
       const k=e.target.dataset.k, club=CLUBS.find(c=>c.k===k);
       let v=parseFloat(e.target.value);
@@ -1178,6 +1208,10 @@ function renderBag(){
 document.getElementById("seven").addEventListener("input",e=>{ const v=parseFloat(e.target.value); if(v>=40&&v<=220){ state.seven=v; save(); renderBag(); }});
 document.getElementById("level").addEventListener("change",e=>{ state.level=e.target.value; save(); renderBag(); });
 document.getElementById("mode").addEventListener("change",e=>{ state.mode=e.target.value; save(); renderBag(); });
+document.getElementById("hand").addEventListener("change",e=>{ state.hand=e.target.value; save(); applyHand(); });
+function applyHand(){ const w=sideWords(); document.getElementById("hand").value=lefty()?"L":"R";
+  const set=(v,t)=>{ const o=document.querySelector(`#lmiss option[value="${v}"]`); if(o) o.textContent=t; };
+  set("slice",`Slice (curves ${w.fade})`); set("hook",`Hook (curves ${w.draw})`); set("push",`Push (straight ${w.fade})`); set("pull",`Pull (straight ${w.draw})`); }
 
 /* ---------- shot planner ---------- */
 const LIES = {
@@ -1189,13 +1223,16 @@ const LIES = {
   gbunker: {f:0.35, title:"Greenside bunker", tips:["Distance is mostly irrelevant here: open the face, aim to enter the sand 3–5 cm behind the ball and splash the sand onto the green.","Swing long and accelerate through — deceleration leaves it in the bunker.","Sand wedge for soft sand, gap or pitching wedge for firm, wet sand."]},
   wet:     {f:0.96, title:"Wet / soft ground", tips:["Little roll and a fat shot is punishing. Ball slightly back, weight a bit more on the lead foot.","Play for carry only: pick the club whose carry number reaches the target.","Sweep rather than dig — a small divot is fine, a deep one kills the shot."]},
   hardpan: {f:1.00, title:"Hardpan / bare ground", tips:["Contact must be ball first — the club will bounce on hard ground if you hit behind it.","Ball back in stance, hands ahead, punch it with a less lofted club and let it run.","Avoid the sand wedge here; the bounce skids and you thin it."]},
+  fringe:  {f:1.00, title:"Fringe / just off the green", tips:["Least loft that gets the job done: putt if the grass between you and the green is short, otherwise chip with a 9-iron or pitching wedge.","Narrow stance, weight on the lead foot, hands slightly ahead. It is a putting stroke with a lofted club — no wrist flick.","Pick a landing spot a step or two onto the green and let the ball roll the rest."]},
+  trees:   {f:1.00, title:"Under trees", tips:["Find the gap first, then choose the club that keeps the ball under the branches — usually a 6- or 7-iron.","Ball back in the stance, hands ahead, half backswing and a low, short finish.","Sideways to the fairway is a good shot here. The hero shot through a small gap costs two strokes far more often than it saves one."]},
+  green:   {f:1.00, title:"On the green", tips:["Speed first, line second: from more than a few metres your job is to finish within a putter-length of the hole.","Eyes over or just inside the ball, shoulders rock, wrists quiet.","Read the last third of the putt most carefully — that is where the ball is slowest and breaks most."]},
 };
 const STANCE = {
-  flat:null,
-  bal:"Ball above your feet: the ball will curve left (right-hander). Aim right, grip down, swing a little flatter.",
-  bbl:"Ball below your feet: it tends to go right. Aim left, bend more from the hips, keep balance — take one more club and swing easy.",
-  up:"Uphill lie: adds loft, so the ball flies higher and shorter. Take one more club, shoulders parallel to the slope, ball slightly forward.",
-  down:"Downhill lie: takes loft off, ball flies lower and further. Take one less club, ball back, chase the club down the slope after impact.",
+  flat:()=>null,
+  bal:()=>{ const w=sideWords(); return `Ball above your feet: the ball will curve ${w.draw} (you play ${lefty()?"left":"right"}-handed). Aim ${w.fade}, grip down, swing a little flatter.`; },
+  bbl:()=>{ const w=sideWords(); return `Ball below your feet: it tends to go ${w.fade}. Aim ${w.draw}, bend more from the hips, keep balance — take one more club and swing easy.`; },
+  up:()=>"Uphill lie: adds loft, so the ball flies higher and shorter. Take one more club, shoulders parallel to the slope, ball slightly forward.",
+  down:()=>"Downhill lie: takes loft off, ball flies lower and further. Take one less club, ball back, chase the club down the slope after impact.",
 };
 function planShot(){
   const target = parseFloat(document.getElementById("target").value)||0;
@@ -1219,27 +1256,50 @@ function planShot(){
   // lie factor reduces what the club can deliver, so the required carry goes up
   const needCarry = plays / lie.f;
 
-  // pick club: smallest carry >= needCarry (ignore driver off the deck)
-  let pick = null;
-  const candidates = CLUBS.filter(c=> lieK==="tee" || c.k!=="Dr");
-  for(const c of [...candidates].reverse()){ if(carryOf(c) >= needCarry){ pick=c; break; } }
-  let over = false;
-  if(!pick){ pick = candidates[0]; over = true; }
+  // what kind of shot is this, and which club from the bag
+  const bagC = ownedClubs().filter(c=> lieK==="tee" || c.k!=="Dr");
+  const byK = k => CLUBS.find(c=>c.k===k), has = k => isOwned(k);
+  const firstOwned = ks => byK(ks.find(has) || ks[0]);
+  const wedges = WEDGES.filter(has).map(byK);
+  const shortest = bagC[bagC.length-1] || byK("LW");
+  const LEN = ["","Short stroke","Half swing","¾ swing","Full swing"];
+  let type="stock", pick=null, over=false, length=4, delivered=0;
+  if(lieK==="green"){ type="putt"; pick={k:"Pt",name:"Putter"}; length = target<=3?1: target<=9?2:3; }
+  else if(lieK==="gbunker"){ type="splash"; pick=firstOwned(["SW","LW","GW","PW"]); length = target<=7?2:3; }
+  else if(lieK==="fringe" && target<=5){ type="putt"; pick={k:"Pt",name:"Putter"}; length=1; }
+  else if(target<=20 && ["fairway","fringe","hardpan","wet"].includes(lieK)){ type="chip"; pick=firstOwned(["9i","PW","8i","GW"]); length=1; }
+  else if(lieK==="trees"){ type="punch"; length=2; // a punch flies about 70% of the club's full carry
+    const opts=["8i","7i","6i","5i"].filter(has).map(byK); const o = opts.length?opts:[byK("7i")];
+    pick = o.find(c=>carryOf(c)*0.7>=plays) || o[o.length-1]; delivered=Math.round(carryOf(pick)*0.7); over = delivered < plays-5; }
+  else if(lieK==="hrough"){ type="escape"; length=3; // loft only: nothing longer than an 8-iron comes out of heavy rough
+    const opts=["LW","SW","GW","PW","9i","8i"].filter(has).map(byK); const o = opts.length?opts:[byK("PW")];
+    pick = o.find(c=>carryOf(c)*lie.f>=plays) || o[o.length-1]; delivered=Math.round(carryOf(pick)*lie.f); over = delivered < plays-5; }
+  else if(lieK!=="tee" && wedges.length && needCarry <= Math.max(...wedges.map(carryOf))){ // wedge range: best match of wedge x swing length (half, three-quarter, full)
+    let best=null; for(const c of wedges) for(const [f,l] of [[0.5,2],[0.75,3],[1,4]]){ const d=carryOf(c)*f*lie.f, err=Math.abs(d-plays)+(d<plays-3?4:0); if(!best||err<best.err) best={c,l,d,err}; }
+    pick=best.c; length=best.l; delivered=Math.round(best.d); type = length<4 ? "pitch" : "stock"; }
+  else { for(const c of [...bagC].reverse()){ if(carryOf(c) >= needCarry){ pick=c; break; } }
+    if(!pick){ pick = bagC[0]||byK("7i"); over = true; }
+    delivered = Math.round(carryOf(pick)*lie.f); }
   const spread = LEVEL_SPREAD[state.level];
-  const delivered = Math.round(carryOf(pick)*lie.f);
   const lo = Math.round(delivered*(1-spread)), hi=Math.round(delivered*(1+spread));
+  const TYPE = {stock:"", chip:"chip & run", pitch:LEN[length].toLowerCase(), punch:"low punch", escape:"safe recovery", splash:"bunker splash", putt:""};
+  const expect = type==="putt" ? `${["","short","medium","long"][length]} putt — speed first, then line`
+    : type==="chip" ? "land it a step onto the green and let it roll"
+    : type==="splash" ? "get out first, distance second"
+    : `expect ${delivered} m, likely ${lo}–${hi}`;
 
   let html = `<div class="result">
     <div class="stat"><div class="num">${Math.round(plays)} m</div><span>plays as (from ${target} m)</span></div>
-    <div class="stat"><div class="num">${pick.name}</div><span>expect ${delivered} m, likely ${lo}–${hi}</span></div>
+    <div class="stat"><div class="num">${pick.name}</div><span>${TYPE[type]?TYPE[type]+" · ":""}${expect}</span></div>
   </div>`;
-  if(lieK==="gbunker") html = `<div class="result"><div class="stat"><div class="num">Sand wedge</div><span>get out first, distance second</span></div><div class="stat"><div class="num">${target} m</div><span>to the flag — land it on the green, not at the pin</span></div></div>`;
+  if(isOwned(pick.k)===false && pick.k!=="Pt") html += `<p class="warn">${pick.name} is not ticked in your bag — shown as the textbook choice.</p>`;
   if(over) html += `<p class="warn">Out of range for a full shot from here. Play a lay-up to a distance you like for the next shot (a full wedge, for example) instead of forcing it.</p>`;
   html += `<div class="advice"><h3>${lie.title}</h3><ul class="tips">${lie.tips.map(t=>`<li>${t}</li>`).join("")}</ul></div>`;
-  if(STANCE[stance]) html += `<div class="advice"><h3>Stance</h3><p>${STANCE[stance]}</p></div>`;
+  if(STANCE[stance]()) html += `<div class="advice"><h3>Stance</h3><p>${STANCE[stance]()}</p></div>`;
   if(notes.length) html += `<div class="advice"><h3>Conditions</h3><ul class="tips">${notes.map(t=>`<li>${t}</li>`).join("")}</ul></div>`;
   if(state.level==="new") html += `<p class="note">At your stage, a club that reaches the front of the green beats one that reaches the flag: your misses are short far more often than long. When in doubt, take the longer club and swing smooth.</p>`;
   document.getElementById("planOut").innerHTML = html;
+  if(window.Studio) Studio.show(document.getElementById("studio"), { type, k:pick.k, name:pick.name, lie:lieK, slope:stance, hand:lefty()?"L":"R", target, plays:Math.round(plays), delivered, length, wet:lieK==="wet" });
 }
 document.getElementById("plan").addEventListener("click",planShot);
 
@@ -1250,8 +1310,8 @@ const MISS_ADVICE = {
   slice:"A slice is an open face relative to the path. Check grip first: you should see two to three knuckles of the lead hand. Then feel the club release — toe passing heel — through impact.",
   hook:"Hooks: usually a strong grip or a very in-to-out path. Weaken the grip slightly and feel the chest keep turning through the shot so the hands don't flip.",
   shank:"Shanks are heel contact, often from standing too close or lunging forward. Set up with the ball on the toe, put a headcover just outside the ball and miss it.",
-  push:"Straight right is path, not face. Alignment sticks; make sure shoulders aren't aimed right. Then feel the trail elbow stay close to the body coming down.",
-  pull:"Straight left is often an over-the-top move. Alignment sticks, then the 9-to-3 drill feeling the club drop behind you before you turn through.",
+  get push(){ const w=sideWords(); return `Straight ${w.fade} is path, not face. Alignment sticks; make sure shoulders aren't aimed ${w.fade}. Then feel the trail elbow stay close to the body coming down.`; }, _push:"Then feel the trail elbow stay close to the body coming down.",
+  get pull(){ const w=sideWords(); return `Straight ${w.draw} is often an over-the-top move. Alignment sticks, then the 9-to-3 drill feeling the club drop behind you before you turn through.`; }, _pull:"Straight left is often an over-the-top move. Alignment sticks, then the 9-to-3 drill feeling the club drop behind you before you turn through.",
 };
 function addLog(){
   const date=document.getElementById("ldate").value||new Date().toISOString().slice(0,10);
@@ -1685,8 +1745,8 @@ function updateLive(){
   const dF=document.getElementById("dFlag"), dC=document.getElementById("dClub"), dL=document.getElementById("dLast");
   if(mePos&&f){ const d=Math.round(haversine(mePos,f)); dF.textContent=d;
     const lie=document.getElementById("shotLie").value; const fac=(LIES[lie]||LIES.fairway).f;
-    let pick=null; for(const c of [...CLUBS].reverse()){ if(carryOf(c)*fac>=d&&(lie==="tee"||c.k!=="Dr")){pick=c;break;} }
-    dC.textContent = pick?pick.k: d<carryOf(CLUBS[CLUBS.length-1])*fac? "pitch" : "lay up"; }
+    const oc=ownedClubs(); let pick=null; for(const c of [...oc].reverse()){ if(carryOf(c)*fac>=d&&(lie==="tee"||c.k!=="Dr")){pick=c;break;} }
+    dC.textContent = pick?pick.k: d<carryOf(oc[oc.length-1])*fac? "pitch" : "lay up"; }
   else { dF.textContent="–"; dC.textContent="–"; }
   if(hs.length&&mePos){ dL.textContent=Math.round(haversine(hs[hs.length-1],mePos)); } else dL.textContent="–";
   // Garmin-style numbers from golfapi.io points
@@ -1932,6 +1992,7 @@ document.querySelectorAll("nav button").forEach(b=>b.addEventListener("click",()
   document.querySelectorAll("main section").forEach(s=>s.hidden = s.id!=="tab-"+b.dataset.tab);
   if(b.dataset.tab==="gps"){ initMap(); setTimeout(()=>map.invalidateSize(),50); }
   if(b.dataset.tab==="sun"){ initSun(); }
+  if(b.dataset.tab==="shot"){ planShot(); }
 }));
 
 /* ---------- init ---------- */
@@ -1940,6 +2001,7 @@ document.querySelectorAll("nav button").forEach(b=>b.addEventListener("click",()
   document.getElementById("seven").value=state.seven;
   document.getElementById("level").value=state.level;
   document.getElementById("mode").value=state.mode;
+  applyHand();
   document.getElementById("ldate").value=new Date().toISOString().slice(0,10);
   const MIGRATE={carya:"api:0121233434539341",montg:"api:0121439894853450209",cullinan:"api:0121466411709347465",agcsultan:"api:0121242800342292",agcpasha:"api:0121174210810465",sueno:"api:0121205153813084",lykia:"api:0121230812405317",agc:"api:0121242800342292"};
   if(MIGRATE[state.course]) state.course=MIGRATE[state.course];
